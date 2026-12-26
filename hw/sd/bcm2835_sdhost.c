@@ -105,6 +105,11 @@ static void bcm2835_sdhost_update_irq(BCM2835SDHostState *s)
 {
     uint32_t irq = s->status &
         (SDHSTS_BUSY_IRPT | SDHSTS_BLOCK_IRPT | SDHSTS_SDIO_IRPT);
+
+    /* The status bit is there for polling even if its interrupt is off */
+    if (!(s->config & SDHCFG_BLOCK_IRPT_EN)) {
+        irq &= ~SDHSTS_BLOCK_IRPT;
+    }
     trace_bcm2835_sdhost_update_irq(irq);
     qemu_set_irq(s->irq, !!irq);
 }
@@ -233,8 +238,7 @@ static void bcm2835_sdhost_fifo_run(BCM2835SDHostState *s)
         }
         if (is_write) {
             /* set block interrupt at end of each block transfer */
-            if (s->hbct && s->datacnt % s->hbct == 0 &&
-                (s->config & SDHCFG_BLOCK_IRPT_EN)) {
+            if (s->hbct && s->datacnt % s->hbct == 0) {
                 s->status |= SDHSTS_BLOCK_IRPT;
             }
             /* set data interrupt after each transfer */
@@ -317,6 +321,16 @@ static void bcm2835_sdhost_write(void *opaque, hwaddr offset,
     case SDCMD:
         s->cmd = value;
         if (value & SDCMD_NEW_FLAG) {
+            if (value & (SDCMD_READ_CMD | SDCMD_WRITE_CMD)) {
+                /*
+                 * Writing SDHBLC while the card is still sending an
+                 * open-ended read has fetched data which is not part of
+                 * this transfer.
+                 */
+                s->fifo_pos = 0;
+                s->fifo_len = 0;
+                s->datacnt = s->hblc * s->hbct;
+            }
             bcm2835_sdhost_send_command(s);
             bcm2835_sdhost_fifo_run(s);
             s->cmd &= ~SDCMD_NEW_FLAG;
@@ -328,6 +342,9 @@ static void bcm2835_sdhost_write(void *opaque, hwaddr offset,
         break;
     case SDHSTS:
         s->status &= ~value;
+        if ((s->cmd & SDCMD_READ_CMD) && s->fifo_len) {
+            s->status |= SDHSTS_DATA_FLAG;
+        }
         bcm2835_sdhost_update_irq(s);
         break;
     case SDARG:

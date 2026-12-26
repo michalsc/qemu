@@ -500,10 +500,12 @@ static CGEventRef handleTapEvent(CGEventTapProxy proxy, CGEventType type, CGEven
     [[self window] setContentAspectRatio:NSMakeSize(screen.width, screen.height)];
 
     if (!([[self window] styleMask] & NSWindowStyleMaskResizable)) {
-        CGFloat width = screen.width / [[self window] backingScaleFactor];
-        CGFloat height = screen.height / [[self window] backingScaleFactor];
-
-        [[self window] setContentSize:NSMakeSize(width, height)];
+        /*
+         * One guest pixel is one point, not one device pixel. Otherwise the
+         * window covers only a quarter of the expected area on a Retina
+         * display.
+         */
+        [[self window] setContentSize:NSMakeSize(screen.width, screen.height)];
         [[self window] center];
     } else if ([[self window] styleMask] & NSWindowStyleMaskFullScreen) {
         [[self window] setContentSize:[self fixAspectRatio:[self screenSafeAreaSize]]];
@@ -2019,8 +2021,16 @@ static void cocoa_display_init(DisplayState *ds, DisplayOptions *opts)
     add_console_menu_entries();
     addRemovableDevicesMenuItems();
 
-    qemu_console_register_listener(qemu_console_lookup_default(),
-                                   &dcl, &dcl_ops);
+    QemuConsole *con = qemu_console_lookup_default();
+    if (opts->u.cocoa.has_console) {
+        con = qemu_console_lookup_by_index(opts->u.cocoa.console);
+        if (!con) {
+            error_report("cocoa: there is no console %" PRIu32,
+                         opts->u.cocoa.console);
+            exit(1);
+        }
+    }
+    qemu_console_register_listener(con, &dcl, &dcl_ops);
     kbd = qkbd_state_init(dcl.con);
     qemu_add_mouse_mode_change_notifier(&mouse_mode_change_notifier);
     [cocoaView notifyMouseModeChange];

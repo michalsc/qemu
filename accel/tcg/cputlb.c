@@ -22,6 +22,7 @@
 #include "qemu/target-info.h"
 #include "accel/tcg/cpu-loop.h"
 #include "accel/tcg/cpu-ops.h"
+#include "exec/icount.h"
 #include "accel/tcg/iommu.h"
 #include "accel/tcg/probe.h"
 #include "exec/page-protection.h"
@@ -1241,7 +1242,8 @@ io_prepare(hwaddr *out_offset, CPUState *cpu, CPUTLBEntryFull *full,
     section = full->section;
     mr_offset = full->xlat_offset + addr;
     cpu->mem_io_pc = retaddr;
-    if (!cpu->neg.can_do_io) {
+    if (!cpu->neg.can_do_io &&
+        (icount_enabled() || !section->mr->io_mid_tb)) {
         cpu_io_recompile(cpu, retaddr);
     }
 
@@ -2212,6 +2214,13 @@ static uint32_t do_ld_4(CPUState *cpu, MMULookupPageData *p, int mmu_idx,
     uint32_t ret;
 
     if (unlikely(p->flags & TLB_MMIO)) {
+        MemoryRegion *mr = p->full->section->mr;
+
+        if (mr->direct_read && !(p->addr & 3) && !icount_enabled() &&
+            mr->direct_read(mr->opaque, p->full->xlat_offset + p->addr,
+                            &ret)) {
+            return (memop & MO_BSWAP) == MO_LE ? ret : bswap32(ret);
+        }
         ret = do_ld_mmio_beN(cpu, p->full, 0, p->addr, 4, mmu_idx, type, ra);
         if ((memop & MO_BSWAP) == MO_LE) {
             ret = bswap32(ret);
@@ -2615,6 +2624,13 @@ static void do_st_4(CPUState *cpu, MMULookupPageData *p, uint32_t val,
     if (unlikely(p->flags & TLB_MMIO)) {
         if ((memop & MO_BSWAP) != MO_LE) {
             val = bswap32(val);
+        }
+        MemoryRegion *mr = p->full->section->mr;
+
+        if (mr->direct_write && !(p->addr & 3) && !icount_enabled() &&
+            mr->direct_write(mr->opaque, p->full->xlat_offset + p->addr,
+                             val)) {
+            return;
         }
         do_st_mmio_leN(cpu, p->full, val, p->addr, 4, mmu_idx, ra);
     } else if (unlikely(p->flags & TLB_DISCARD_WRITE)) {

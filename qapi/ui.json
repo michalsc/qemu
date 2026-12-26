@@ -1394,6 +1394,10 @@
 # @zoom-interpolation: Apply interpolation to smooth output when
 #     zoom-to-fit is enabled.  Defaults to "off".  (Since 9.0)
 #
+# @console: Index of the graphical console shown at startup, as listed
+#     in the View menu, starting with 0.  Defaults to the first
+#     graphical console.  (Since 11.3)
+#
 # Since: 7.0
 ##
 { 'struct': 'DisplayCocoa',
@@ -1402,7 +1406,8 @@
       '*full-grab': 'bool',
       '*swap-opt-cmd': 'bool',
       '*zoom-to-fit': 'bool',
-      '*zoom-interpolation': 'bool'
+      '*zoom-interpolation': 'bool',
+      '*console': 'uint32'
   } }
 
 ##

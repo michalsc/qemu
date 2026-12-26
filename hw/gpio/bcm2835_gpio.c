@@ -15,6 +15,8 @@
 #include "qemu/log.h"
 #include "qemu/module.h"
 #include "qemu/timer.h"
+#include "qemu/atomic.h"
+#include "qemu/bitops.h"
 #include "qapi/error.h"
 #include "hw/core/sysbus.h"
 #include "migration/vmstate.h"
@@ -113,15 +115,14 @@ static int gpfsel_is_out(BCM2835GpioState *s, int index)
 static void gpset(BCM2835GpioState *s,
         uint32_t val, uint8_t start, uint8_t count, uint32_t *lev)
 {
-    uint32_t changes = val & ~*lev;
-    uint32_t cur = 1;
+    uint32_t changes = val & ~*lev & MAKE_64BIT_MASK(0, count);
 
-    int i;
-    for (i = 0; i < count; i++) {
-        if ((changes & cur) && (gpfsel_is_out(s, start + i))) {
+    for (; changes; changes &= changes - 1) {
+        int i = ctz32(changes);
+
+        if (gpfsel_is_out(s, start + i)) {
             qemu_set_irq(s->out[start + i], 1);
         }
-        cur <<= 1;
     }
 
     *lev |= val;
@@ -130,24 +131,89 @@ static void gpset(BCM2835GpioState *s,
 static void gpclr(BCM2835GpioState *s,
         uint32_t val, uint8_t start, uint8_t count, uint32_t *lev)
 {
-    uint32_t changes = val & *lev;
-    uint32_t cur = 1;
+    uint32_t changes = val & *lev & MAKE_64BIT_MASK(0, count);
 
-    int i;
-    for (i = 0; i < count; i++) {
-        if ((changes & cur) && (gpfsel_is_out(s, start + i))) {
+    for (; changes; changes &= changes - 1) {
+        int i = ctz32(changes);
+
+        if (gpfsel_is_out(s, start + i)) {
             qemu_set_irq(s->out[start + i], 0);
         }
-        cur <<= 1;
     }
 
     *lev &= ~val;
+}
+
+/*
+ * Bank 0 while a board is attached to it. Called without the BQL. The
+ * qemu_irq outputs of these pins are not updated.
+ */
+static bool gpio_port_write(void *opaque, hwaddr offset, uint32_t value)
+{
+    BCM2835GpioState *s = opaque;
+    uint32_t old, dir;
+
+    switch (offset) {
+    case GPSET0:
+        old = qatomic_fetch_or(&s->lev0, value);
+        s->port_ops->write(s->port_opaque, value, 0, old, old | value);
+        return true;
+    case GPCLR0:
+        old = qatomic_fetch_and(&s->lev0, ~value);
+        s->port_ops->write(s->port_opaque, 0, value, old, old & ~value);
+        return true;
+    case GPFSEL0:
+    case GPFSEL1:
+    case GPFSEL2:
+        dir = s->port_dir;
+        for (int i = 0; i < 10; i++) {
+            int pin = 10 * (offset / 4) + i;
+
+            s->fsel[pin] = extract32(value, 3 * i, 3);
+            dir = deposit32(dir, pin, 1, s->fsel[pin] == 1);
+        }
+        if (dir != s->port_dir) {
+            s->port_dir = dir;
+            s->port_ops->direction(s->port_opaque, dir);
+        }
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool gpio_port_read(void *opaque, hwaddr offset, uint32_t *value)
+{
+    BCM2835GpioState *s = opaque;
+
+    if (offset != GPLEV0) {
+        return false;
+    }
+    *value = (qatomic_read(&s->lev0) & s->port_dir) |
+             (s->port_ops->read(s->port_opaque) & ~s->port_dir);
+    return true;
+}
+
+void bcm2835_gpio_attach_port(BCM2835GpioState *s,
+                              const BCM2835GpioPortOps *ops, void *opaque)
+{
+    s->port_ops = ops;
+    s->port_opaque = opaque;
+    memory_region_set_direct_io(&s->iomem, gpio_port_read, gpio_port_write);
 }
 
 static uint64_t bcm2835_gpio_read(void *opaque, hwaddr offset,
         unsigned size)
 {
     BCM2835GpioState *s = (BCM2835GpioState *)opaque;
+
+    if (s->port_ops) {
+        uint32_t value;
+
+        if (gpio_port_read(s, offset, &value)) {
+            return value;
+        }
+    }
 
     switch (offset) {
     case GPFSEL0:
@@ -201,6 +267,10 @@ static void bcm2835_gpio_write(void *opaque, hwaddr offset,
         uint64_t value, unsigned size)
 {
     BCM2835GpioState *s = (BCM2835GpioState *)opaque;
+
+    if (s->port_ops && gpio_port_write(s, offset, value)) {
+        return;
+    }
 
     switch (offset) {
     case GPFSEL0:
@@ -270,6 +340,7 @@ static void bcm2835_gpio_reset(DeviceState *dev)
     /* SDHCI is selected by default */
     sdbus_reparent_card(&s->sdbus, s->sdbus_sdhci);
 
+    s->port_dir = 0;
     s->lev0 = 0;
     s->lev1 = 0;
 }
@@ -303,6 +374,7 @@ static void bcm2835_gpio_init(Object *obj)
 
     memory_region_init_io(&s->iomem, obj,
             &bcm2835_gpio_ops, s, "bcm2835_gpio", 0x1000);
+    memory_region_allow_io_mid_tb(&s->iomem);
     sysbus_init_mmio(sbd, &s->iomem);
     qdev_init_gpio_out(dev, s->out, 54);
 }

@@ -1251,6 +1251,10 @@ static void arm_cpu_initfn(Object *obj)
     cpu->cp_regs = g_hash_table_new_full(g_direct_hash, g_direct_equal,
                                          NULL, g_free);
 
+    object_property_add_uint64_ptr(obj, "event-stream-min-ns",
+                                   &cpu->event_stream_min_ns,
+                                   OBJ_PROP_FLAG_READWRITE);
+
     QLIST_INIT(&cpu->pre_el_change_hooks);
     QLIST_INIT(&cpu->el_change_hooks);
     QLIST_INIT(&cpu->cpreg_mig_tolerances);

@@ -629,7 +629,11 @@ void HELPER(wfe)(CPUARMState *env, uint32_t insn_len)
     if (cpu->wfxt_timer) {
         int64_t next_event = gt_calc_next_event_stream(env);
         if (next_event > 0) {
-            timer_mod(cpu->wfxt_timer, next_event);
+            int64_t soonest = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+                              cpu->event_stream_min_ns;
+
+            timer_mod_ns(cpu->wfxt_timer,
+                         MAX(next_event * cpu->wfxt_timer->scale, soonest));
         }
     }
 

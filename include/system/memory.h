@@ -571,6 +571,9 @@ struct MemoryRegion {
     bool rom_device;
     bool flush_coalesced_mmio;
     bool lockless_io;
+    bool io_mid_tb;
+    bool (*direct_read)(void *opaque, hwaddr addr, uint32_t *value);
+    bool (*direct_write)(void *opaque, hwaddr addr, uint32_t value);
     bool unmergeable;
     uint8_t dirty_log_mask;
     bool is_iommu;
@@ -2037,6 +2040,38 @@ void memory_region_clear_flush_coalesced(MemoryRegion *mr);
  * @mr: the memory region to be updated.
  */
 void memory_region_enable_lockless_io(MemoryRegion *mr);
+
+/**
+ * memory_region_allow_io_mid_tb: Allow I/O from the middle of a TCG block.
+ *
+ * TCG normally restarts an I/O instruction in a block of its own, so that the
+ * access is the last thing a block does. That is slow, and not needed for a
+ * device which neither changes the memory map nor looks at the CPU state.
+ * Interrupts the access raises are taken at the end of the block. Has no
+ * effect with icount.
+ *
+ * @mr: the memory region to be updated.
+ */
+void memory_region_allow_io_mid_tb(MemoryRegion *mr);
+
+/**
+ * memory_region_set_direct_io: Short cut from TCG code to a device.
+ *
+ * Aligned 32-bit accesses by TCG code call these functions first, without the
+ * BQL and without the generic dispatch. A function which returns false has
+ * done nothing, and the access goes the normal way. The value is that of a
+ * little endian device. The restrictions of memory_region_allow_io_mid_tb()
+ * apply too. Has no effect with icount.
+ *
+ * @mr: the memory region to be updated.
+ * @read: handles a read, or NULL
+ * @write: handles a write, or NULL
+ */
+void memory_region_set_direct_io(MemoryRegion *mr,
+                                 bool (*read)(void *opaque, hwaddr addr,
+                                              uint32_t *value),
+                                 bool (*write)(void *opaque, hwaddr addr,
+                                               uint32_t value));
 
 /**
  * memory_region_add_eventfd: Request an eventfd to be triggered when a word

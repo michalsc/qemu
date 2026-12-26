@@ -2404,6 +2404,21 @@ void memory_region_clear_flush_coalesced(MemoryRegion *mr)
     }
 }
 
+void memory_region_allow_io_mid_tb(MemoryRegion *mr)
+{
+    mr->io_mid_tb = true;
+}
+
+void memory_region_set_direct_io(MemoryRegion *mr,
+                                 bool (*read)(void *opaque, hwaddr addr,
+                                              uint32_t *value),
+                                 bool (*write)(void *opaque, hwaddr addr,
+                                               uint32_t value))
+{
+    mr->direct_read = read;
+    mr->direct_write = write;
+}
+
 void memory_region_enable_lockless_io(MemoryRegion *mr)
 {
     mr->lockless_io = true;

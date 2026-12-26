@@ -988,6 +988,8 @@ struct ArchCPU {
     QEMUTimer *pmu_timer;
     /* Timer used for WFxT timeouts OR event stream events */
     QEMUTimer *wfxt_timer;
+    /* Shortest sleep of a WFE which only the event stream ends */
+    uint64_t event_stream_min_ns;
 
     /* GPIO outputs for generic timer */
     qemu_irq gt_timer_outputs[NUM_GTIMERS];
