@@ -51,6 +51,13 @@ struct BCM2835FBState {
 
     BCM2835FBConfig config;
     BCM2835FBConfig initial_config;
+
+    /*
+     * A model of the video scaler may draw on the same display. Returns
+     * false while the picture is still that of the firmware's framebuffer.
+     */
+    bool (*scaler_update)(void *opaque);
+    void *scaler_opaque;
 };
 
 void bcm2835_fb_reconfigure(BCM2835FBState *s, BCM2835FBConfig *newconfig);

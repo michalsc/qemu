@@ -15,6 +15,20 @@
 #define DEVICE_TREE_H
 
 void *create_device_tree(int *sizep);
+/* Remember the argument of a -dtoverlay option */
+void device_tree_add_overlay(const char *arg);
+bool device_tree_has_overlays(void);
+
+/**
+ * device_tree_apply_overlays: Merge all overlays into a device tree
+ * @fdt: the tree, from load_device_tree(); it is freed or reallocated
+ * @dtb: the file it came from
+ * @errp: pointer to error object
+ *
+ * Returns: the new tree, or NULL on error
+ */
+void *device_tree_apply_overlays(void *fdt, const char *dtb, Error **errp);
+
 void *load_device_tree(const char *filename_path, int *sizep);
 #ifdef CONFIG_LINUX
 /**

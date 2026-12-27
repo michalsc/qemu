@@ -153,7 +153,7 @@ static bool fb_use_offsets(BCM2835FBConfig *config)
 static bool fb_update_display(void *opaque)
 {
     BCM2835FBState *s = opaque;
-    DisplaySurface *surface = qemu_console_surface(s->con);
+    DisplaySurface *surface;
     int first = 0;
     int last = 0;
     int src_width = 0;
@@ -163,6 +163,10 @@ static bool fb_update_display(void *opaque)
     if (s->lock || !s->config.xres) {
         return true;
     }
+    if (s->scaler_update && s->scaler_update(s->scaler_opaque)) {
+        return true;
+    }
+    surface = qemu_console_surface(s->con);
 
     src_width = bcm2835_fb_get_pitch(&s->config);
     if (fb_use_offsets(&s->config)) {

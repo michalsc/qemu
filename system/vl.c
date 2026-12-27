@@ -44,6 +44,9 @@
 #include "qemu/uuid.h"
 #include "system/reset.h"
 #include "system/runstate.h"
+#ifdef CONFIG_FDT
+#include "system/device_tree.h"
+#endif
 #include "system/runstate-action.h"
 #include "system/seccomp.h"
 #include "system/tcg.h"
@@ -3037,6 +3040,14 @@ void qemu_init(int argc, char **argv)
                 break;
             case QEMU_OPTION_append:
                 qdict_put_str(machine_opts_dict, "append", optarg);
+                break;
+            case QEMU_OPTION_dtoverlay:
+#ifdef CONFIG_FDT
+                device_tree_add_overlay(optarg);
+#else
+                error_report("-dtoverlay needs a QEMU with libfdt");
+                exit(1);
+#endif
                 break;
             case QEMU_OPTION_dtb:
                 qdict_put_str(machine_opts_dict, "dtb", optarg);

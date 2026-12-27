@@ -491,8 +491,20 @@ int arm_load_dtb(hwaddr addr, const struct arm_boot_info *binfo,
             g_free(filename);
             goto fail;
         }
+
+        fdt = device_tree_apply_overlays(fdt, filename, &err);
+        if (!fdt) {
+            error_report_err(err);
+            g_free(filename);
+            goto fail;
+        }
+        size = fdt_totalsize(fdt);
         g_free(filename);
     } else {
+        if (device_tree_has_overlays()) {
+            error_report("-dtoverlay works only together with -dtb");
+            goto fail;
+        }
         fdt = binfo->get_dtb(binfo, &size);
         if (!fdt) {
             fprintf(stderr, "Board was unable to create a dtb blob\n");

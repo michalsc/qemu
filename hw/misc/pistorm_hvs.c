@@ -5,7 +5,8 @@
  * programs the hardware video scaler (HVS) and pixelvalve 2 (HDMI). This
  * models what it uses: display list 1 with RGB and palette planes, the
  * current line, and the interrupt at the end of the picture. Scaling picks
- * the nearest pixel. The first plane is the screen, others lie on top of it.
+ * the nearest pixel. Until the guest installs a list, the display shows the
+ * framebuffer of the firmware. The first plane is the screen, others lie on top of it.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -75,8 +76,8 @@ struct PiStormHvsState {
     DeviceState parent_obj;
 
     MemoryRegion hvs_mem, pv_mem;
-    BCM2835FBState *fb;         /* knows the size of the display */
-    QemuConsole *con;
+    BCM2835FBState *fb;         /* the display, shared with the firmware */
+    bool active;                /* the guest has installed its own list */
     qemu_irq irq;
 
     uint32_t regs[HVS_LIST_MEM / 4];
@@ -423,11 +424,26 @@ static void draw_overlay(PiStormHvsState *s, const Plane *p,
 static bool hvs_update(void *opaque)
 {
     PiStormHvsState *s = opaque;
-    DisplaySurface *surface = qemu_console_surface(s->con);
+    QemuConsole *con = s->fb->con;
+    DisplaySurface *surface = qemu_console_surface(con);
     int width = s->fb->config.xres, height = s->fb->config.yres;
     g_autofree Plane *planes = g_new(Plane, MAX_PLANES);
     g_autofree bool *changed = NULL;
-    int n = 0, top, bottom;
+    int n, top, bottom;
+
+    if (!s->regs[HVS_DISPLIST1 / 4]) {
+        if (s->active) {
+            s->active = false;
+            s->fb->invalidate = true;
+        }
+        return false;
+    }
+    if (!s->active || s->fb->invalidate) {
+        /* Something else was drawn on the display */
+        s->active = true;
+        s->fb->invalidate = false;
+        memset(&s->shown, 0, sizeof(s->shown));
+    }
 
     if (!width || !height || width > MAX_SIZE || height > MAX_SIZE) {
         return true;
@@ -439,15 +455,12 @@ static bool hvs_update(void *opaque)
         g_free(s->base);
         s->base = g_new0(uint32_t, (size_t)width * height);
         memset(&s->shown, 0, sizeof(s->shown));
-        qemu_console_resize(s->con, width, height);
-        surface = qemu_console_surface(s->con);
-        qemu_console_update_full(s->con);
+        qemu_console_resize(con, width, height);
+        surface = qemu_console_surface(con);
+        qemu_console_update_full(con);
     }
 
-    /* 0 until the driver installs its own list */
-    if (s->regs[HVS_DISPLIST1 / 4]) {
-        n = parse_list(s, planes);
-    }
+    n = parse_list(s, planes);
     if (!n) {
         return true;
     }
@@ -486,23 +499,11 @@ static bool hvs_update(void *opaque)
             y++;
         }
         if (y > first) {
-            qemu_console_update(s->con, 0, first, width, y - first);
+            qemu_console_update(con, 0, first, width, y - first);
         }
     }
     return true;
 }
-
-static void hvs_invalidate(void *opaque)
-{
-    PiStormHvsState *s = opaque;
-
-    memset(&s->shown, 0, sizeof(s->shown));
-}
-
-static const GraphicHwOps hvs_gfx_ops = {
-    .invalidate = hvs_invalidate,
-    .gfx_update = hvs_update,
-};
 
 static void hvs_reset(void *opaque)
 {
@@ -539,7 +540,8 @@ static void hvs_realize(DeviceState *dev, Error **errp)
     memory_region_add_subregion_overlap(get_system_memory(), PV2_BASE,
                                         &s->pv_mem, 1);
 
-    s->con = qemu_graphic_console_create(dev, 0, &hvs_gfx_ops, s);
+    s->fb->scaler_update = hvs_update;
+    s->fb->scaler_opaque = s;
     qemu_register_reset(hvs_reset, s);
 }
 

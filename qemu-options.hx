@@ -4661,6 +4661,21 @@ SRST(initrd)
 
 ERST
 
+DEF("dtoverlay", HAS_ARG, QEMU_OPTION_dtoverlay, \
+    "-dtoverlay name[,parameter[=value]]...\n"
+    "                merge an overlay into the device tree given with -dtb\n",
+    QEMU_ARCH_ARM)
+SRST
+``-dtoverlay name[,parameter[=value]]...``
+    Merge a device tree overlay into the tree given with ``-dtb``, like a
+    ``dtoverlay`` line in the ``config.txt`` of a Raspberry Pi. *name* is a
+    file, with or without ``.dtbo``, or the name of an overlay in the
+    directory ``overlays`` next to the dtb. Parameters are those of the
+    overlay's ``__overrides__`` node; without a value they are ``true``. Write
+    ``,,`` for a comma in a value. The option may be given more than once, and
+    the overlays are merged in this order.
+ERST
+
 DEF("dtb", HAS_ARG, QEMU_OPTION_dtb, \
     "-dtb    file    use 'file' as device tree image\n", QEMU_ARCH_ALL)
 SRST
