@@ -14,6 +14,7 @@
 #ifndef BCM2838_GPIO_H
 #define BCM2838_GPIO_H
 
+#include "hw/gpio/bcm2835_gpio.h"
 #include "hw/sd/sd.h"
 #include "hw/core/sysbus.h"
 #include "qom/object.h"
@@ -40,6 +41,11 @@ struct BCM2838GpioState {
     uint8_t sd_fsel;
     qemu_irq out[BCM2838_GPIO_NUM];
     uint32_t pup_cntrl_reg[GPIO_PUP_PDN_CNTRL_NUM];
+
+    BCM2835GpioPort port;
 };
+
+void bcm2838_gpio_attach_port(BCM2838GpioState *s,
+                              const BCM2835GpioPortOps *ops, void *opaque);
 
 #endif

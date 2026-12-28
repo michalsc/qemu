@@ -32,31 +32,9 @@ struct Raspi4bMachineState {
 };
 
 /*
- * Add second memory region if board RAM amount exceeds VC base address
- * (see https://datasheets.raspberrypi.com/bcm2711/bcm2711-peripherals.pdf
- * 1.2 Address Map)
+ * The firmware describes all memory in one node, and Emu68 looks at only one.
+ * arm_load_dtb() has created it with the part below the VideoCore memory.
  */
-static void raspi_add_memory_node(void *fdt, hwaddr mem_base, hwaddr mem_len)
-{
-    uint32_t acells, scells;
-    char *nodename = g_strdup_printf("/memory@%" PRIx64, mem_base);
-
-    acells = qemu_fdt_getprop_cell(fdt, "/", "#address-cells",
-                                   NULL, &error_fatal);
-    scells = qemu_fdt_getprop_cell(fdt, "/", "#size-cells",
-                                   NULL, &error_fatal);
-    /* validated by arm_load_dtb */
-    g_assert(acells && scells);
-
-    qemu_fdt_add_subnode(fdt, nodename);
-    qemu_fdt_setprop_string(fdt, nodename, "device_type", "memory");
-    qemu_fdt_setprop_sized_cells(fdt, nodename, "reg",
-                                        acells, mem_base,
-                                        scells, mem_len);
-
-    g_free(nodename);
-}
-
 static void raspi4_modify_dtb(const struct arm_boot_info *info, void *fdt)
 {
     uint64_t ram_size;
@@ -64,7 +42,15 @@ static void raspi4_modify_dtb(const struct arm_boot_info *info, void *fdt)
     ram_size = board_ram_size(info->board_id);
 
     if (ram_size > UPPER_RAM_BASE) {
-        raspi_add_memory_node(fdt, UPPER_RAM_BASE, ram_size - UPPER_RAM_BASE);
+        uint32_t acells = qemu_fdt_getprop_cell(fdt, "/", "#address-cells",
+                                                NULL, &error_fatal);
+        uint32_t scells = qemu_fdt_getprop_cell(fdt, "/", "#size-cells",
+                                                NULL, &error_fatal);
+
+        qemu_fdt_setprop_sized_cells(fdt, "/memory@0", "reg",
+                                     acells, 0, scells, info->ram_size,
+                                     acells, UPPER_RAM_BASE,
+                                     scells, ram_size - UPPER_RAM_BASE);
     }
 }
 

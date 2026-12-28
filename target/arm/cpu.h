@@ -990,6 +990,8 @@ struct ArchCPU {
     QEMUTimer *wfxt_timer;
     /* Shortest sleep of a WFE which only the event stream ends */
     uint64_t event_stream_min_ns;
+    /* The current change of the EL does not affect PMCCNTR */
+    bool pmccntr_untouched;
 
     /* GPIO outputs for generic timer */
     qemu_irq gt_timer_outputs[NUM_GTIMERS];

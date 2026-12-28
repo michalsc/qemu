@@ -612,14 +612,55 @@ void pmu_op_finish(CPUARMState *env)
     }
 }
 
+/*
+ * A change of the exception level matters only for counters which are enabled.
+ * The others have no running count: writing PMCNTENSET, PMCR or a counter
+ * brackets the change with pmu_op_start() and pmu_op_finish() for all of them.
+ */
+
+/*
+ * Without a filter, the cycle counter runs on through exceptions and returns
+ * between Non-secure EL0 and EL1.
+ */
+static bool pmccntr_ignores_el(CPUARMState *env)
+{
+    return arm_current_el(env) <= 1 && env->exception.target_el <= 1 &&
+           !env->cp15.pmccfiltr_el0 && !arm_is_secure(env);
+}
+
 void pmu_pre_el_change(ARMCPU *cpu, void *ignored)
 {
-    pmu_op_start(&cpu->env);
+    CPUARMState *env = &cpu->env;
+
+    for (uint32_t en = env->cp15.c9_pmcnten; en; en &= en - 1) {
+        int i = ctz32(en);
+
+        if (i == 31) {
+            cpu->pmccntr_untouched = pmccntr_ignores_el(env);
+            if (!cpu->pmccntr_untouched) {
+                pmccntr_op_start(env);
+            }
+        } else if (i < pmu_num_counters(env)) {
+            pmevcntr_op_start(env, i);
+        }
+    }
 }
 
 void pmu_post_el_change(ARMCPU *cpu, void *ignored)
 {
-    pmu_op_finish(&cpu->env);
+    CPUARMState *env = &cpu->env;
+
+    for (uint32_t en = env->cp15.c9_pmcnten; en; en &= en - 1) {
+        int i = ctz32(en);
+
+        if (i == 31) {
+            if (!cpu->pmccntr_untouched) {
+                pmccntr_op_finish(env);
+            }
+        } else if (i < pmu_num_counters(env)) {
+            pmevcntr_op_finish(env, i);
+        }
+    }
 }
 
 void arm_pmu_timer_cb(void *opaque)

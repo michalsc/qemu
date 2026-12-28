@@ -36,6 +36,19 @@ typedef struct BCM2835GpioPortOps {
     uint32_t (*read)(void *opaque);
 } BCM2835GpioPortOps;
 
+/* Bank 0 of the BCM2835 or BCM2838 GPIO controller, seen by such a board */
+typedef struct BCM2835GpioPort {
+    const BCM2835GpioPortOps *ops;      /* NULL if there is no board */
+    void *opaque;
+    uint32_t dir;                       /* a bit is set for every output */
+    uint32_t *lev0;                     /* the controller's output latch */
+    uint8_t *fsel;                      /* and its pin functions */
+} BCM2835GpioPort;
+
+/* Returns false if the register is not part of bank 0 */
+bool bcm2835_gpio_port_read(void *opaque, hwaddr offset, uint32_t *value);
+bool bcm2835_gpio_port_write(void *opaque, hwaddr offset, uint32_t value);
+
 struct BCM2835GpioState {
     SysBusDevice parent_obj;
 
@@ -51,9 +64,7 @@ struct BCM2835GpioState {
     uint8_t sd_fsel;
     qemu_irq out[54];
 
-    const BCM2835GpioPortOps *port_ops;
-    void *port_opaque;
-    uint32_t port_dir;
+    BCM2835GpioPort port;
 };
 
 #define TYPE_BCM2835_GPIO "bcm2835_gpio"

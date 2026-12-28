@@ -60,6 +60,7 @@
 #define DENISE_ID       0xfffc
 #define LINE_NS         64000
 #define LINE_CLOCKS     227
+#define FIELD_LINES     312
 
 #define SERDATR_RBF     (1 << 14)
 #define SERDATR_TBE     (1 << 13)
@@ -139,11 +140,16 @@ static void start_blit(AmigaBus *a, int width, int height)
     try_blit(a);
 }
 
+/*
+ * Drawing the picture takes time at the start of a field, and the 68k has to
+ * wait for it. So that it can still see line 0, the beam starts afterwards
+ * and passes all lines in the rest of the field.
+ */
 static uint16_t read_beam(AmigaBus *a, uint32_t reg)
 {
-    int64_t t = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) -
-                (a->vblank_next - VBLANK_NS);
-    int line = MIN(t / LINE_NS, 311);
+    int64_t t = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - a->beam_start;
+    int64_t field = MAX(a->vblank_next - a->beam_start, FIELD_LINES);
+    int line = MIN(t * FIELD_LINES / field, FIELD_LINES - 1);
 
     if (reg == VPOSR) {
         return a->long_field << 15 | AGNUS_ID | line >> 8;
@@ -336,6 +342,7 @@ static void vblank_tick(void *opaque)
     a->intreq |= INT_VERTB;
     a->vblank_next += VBLANK_NS;
     timer_mod(&a->vblank, a->vblank_next);
+    a->beam_start = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 }
 
 void amiga_bus_reset(AmigaBus *a)
@@ -352,6 +359,7 @@ void amiga_bus_reset(AmigaBus *a)
     a->intena = 0;
     a->intreq = 0;
     a->dmacon = 0;
+    a->beam_start = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     a->vblank_next = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + VBLANK_NS;
     timer_mod(&a->vblank, a->vblank_next);
 }

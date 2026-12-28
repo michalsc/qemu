@@ -148,33 +148,33 @@ static void gpclr(BCM2835GpioState *s,
  * Bank 0 while a board is attached to it. Called without the BQL. The
  * qemu_irq outputs of these pins are not updated.
  */
-static bool gpio_port_write(void *opaque, hwaddr offset, uint32_t value)
+bool bcm2835_gpio_port_write(void *opaque, hwaddr offset, uint32_t value)
 {
-    BCM2835GpioState *s = opaque;
+    BCM2835GpioPort *port = opaque;
     uint32_t old, dir;
 
     switch (offset) {
     case GPSET0:
-        old = qatomic_fetch_or(&s->lev0, value);
-        s->port_ops->write(s->port_opaque, value, 0, old, old | value);
+        old = qatomic_fetch_or(port->lev0, value);
+        port->ops->write(port->opaque, value, 0, old, old | value);
         return true;
     case GPCLR0:
-        old = qatomic_fetch_and(&s->lev0, ~value);
-        s->port_ops->write(s->port_opaque, 0, value, old, old & ~value);
+        old = qatomic_fetch_and(port->lev0, ~value);
+        port->ops->write(port->opaque, 0, value, old, old & ~value);
         return true;
     case GPFSEL0:
     case GPFSEL1:
     case GPFSEL2:
-        dir = s->port_dir;
+        dir = port->dir;
         for (int i = 0; i < 10; i++) {
             int pin = 10 * (offset / 4) + i;
 
-            s->fsel[pin] = extract32(value, 3 * i, 3);
-            dir = deposit32(dir, pin, 1, s->fsel[pin] == 1);
+            port->fsel[pin] = extract32(value, 3 * i, 3);
+            dir = deposit32(dir, pin, 1, port->fsel[pin] == 1);
         }
-        if (dir != s->port_dir) {
-            s->port_dir = dir;
-            s->port_ops->direction(s->port_opaque, dir);
+        if (dir != port->dir) {
+            port->dir = dir;
+            port->ops->direction(port->opaque, dir);
         }
         return true;
     default:
@@ -182,24 +182,41 @@ static bool gpio_port_write(void *opaque, hwaddr offset, uint32_t value)
     }
 }
 
-static bool gpio_port_read(void *opaque, hwaddr offset, uint32_t *value)
+bool bcm2835_gpio_port_read(void *opaque, hwaddr offset, uint32_t *value)
 {
-    BCM2835GpioState *s = opaque;
+    BCM2835GpioPort *port = opaque;
 
     if (offset != GPLEV0) {
         return false;
     }
-    *value = (qatomic_read(&s->lev0) & s->port_dir) |
-             (s->port_ops->read(s->port_opaque) & ~s->port_dir);
+    *value = (qatomic_read(port->lev0) & port->dir) |
+             (port->ops->read(port->opaque) & ~port->dir);
     return true;
+}
+
+static bool port_direct_read(void *opaque, hwaddr offset, uint32_t *value)
+{
+    BCM2835GpioState *s = opaque;
+
+    return bcm2835_gpio_port_read(&s->port, offset, value);
+}
+
+static bool port_direct_write(void *opaque, hwaddr offset, uint32_t value)
+{
+    BCM2835GpioState *s = opaque;
+
+    return bcm2835_gpio_port_write(&s->port, offset, value);
 }
 
 void bcm2835_gpio_attach_port(BCM2835GpioState *s,
                               const BCM2835GpioPortOps *ops, void *opaque)
 {
-    s->port_ops = ops;
-    s->port_opaque = opaque;
-    memory_region_set_direct_io(&s->iomem, gpio_port_read, gpio_port_write);
+    s->port.ops = ops;
+    s->port.opaque = opaque;
+    s->port.lev0 = &s->lev0;
+    s->port.fsel = s->fsel;
+    memory_region_set_direct_io(&s->iomem, port_direct_read,
+                                port_direct_write);
 }
 
 static uint64_t bcm2835_gpio_read(void *opaque, hwaddr offset,
@@ -207,10 +224,10 @@ static uint64_t bcm2835_gpio_read(void *opaque, hwaddr offset,
 {
     BCM2835GpioState *s = (BCM2835GpioState *)opaque;
 
-    if (s->port_ops) {
+    if (s->port.ops) {
         uint32_t value;
 
-        if (gpio_port_read(s, offset, &value)) {
+        if (bcm2835_gpio_port_read(&s->port, offset, &value)) {
             return value;
         }
     }
@@ -268,7 +285,7 @@ static void bcm2835_gpio_write(void *opaque, hwaddr offset,
 {
     BCM2835GpioState *s = (BCM2835GpioState *)opaque;
 
-    if (s->port_ops && gpio_port_write(s, offset, value)) {
+    if (s->port.ops && bcm2835_gpio_port_write(&s->port, offset, value)) {
         return;
     }
 
@@ -340,7 +357,7 @@ static void bcm2835_gpio_reset(DeviceState *dev)
     /* SDHCI is selected by default */
     sdbus_reparent_card(&s->sdbus, s->sdbus_sdhci);
 
-    s->port_dir = 0;
+    s->port.dir = 0;
     s->lev0 = 0;
     s->lev1 = 0;
 }

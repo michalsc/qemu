@@ -166,10 +166,43 @@ static void gpclr(BCM2838GpioState *s, uint32_t val, uint8_t start,
     *lev &= ~val;
 }
 
+static bool port_direct_read(void *opaque, hwaddr offset, uint32_t *value)
+{
+    BCM2838GpioState *s = opaque;
+
+    return bcm2835_gpio_port_read(&s->port, offset, value);
+}
+
+static bool port_direct_write(void *opaque, hwaddr offset, uint32_t value)
+{
+    BCM2838GpioState *s = opaque;
+
+    return bcm2835_gpio_port_write(&s->port, offset, value);
+}
+
+void bcm2838_gpio_attach_port(BCM2838GpioState *s,
+                              const BCM2835GpioPortOps *ops, void *opaque)
+{
+    s->port.ops = ops;
+    s->port.opaque = opaque;
+    s->port.lev0 = &s->lev0;
+    s->port.fsel = s->fsel;
+    memory_region_set_direct_io(&s->iomem, port_direct_read,
+                                port_direct_write);
+}
+
 static uint64_t bcm2838_gpio_read(void *opaque, hwaddr offset, unsigned size)
 {
     BCM2838GpioState *s = (BCM2838GpioState *)opaque;
     uint64_t value = 0;
+
+    if (s->port.ops) {
+        uint32_t level;
+
+        if (bcm2835_gpio_port_read(&s->port, offset, &level)) {
+            return level;
+        }
+    }
 
     switch (offset) {
     case GPFSEL0:
@@ -234,6 +267,10 @@ static void bcm2838_gpio_write(void *opaque, hwaddr offset, uint64_t value,
                                unsigned size)
 {
     BCM2838GpioState *s = (BCM2838GpioState *)opaque;
+
+    if (s->port.ops && bcm2835_gpio_port_write(&s->port, offset, value)) {
+        return;
+    }
 
     switch (offset) {
     case GPFSEL0:
@@ -306,6 +343,7 @@ static void bcm2838_gpio_reset(DeviceState *dev)
     /* SDHCI is selected by default */
     sdbus_reparent_card(&s->sdbus, s->sdbus_sdhci);
 
+    s->port.dir = 0;
     s->lev0 = 0;
     s->lev1 = 0;
 

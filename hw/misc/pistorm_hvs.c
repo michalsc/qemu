@@ -1,5 +1,6 @@
 /*
- * Display lists of the BCM2835 video scaler, as far as Emu68 needs them
+ * Display lists of the BCM2835 and BCM2711 video scalers, as far as Emu68
+ * needs them
  *
  * VideoCore.card, the graphics driver for AmigaOS, bypasses the firmware and
  * programs the hardware video scaler (HVS) and pixelvalve 2 (HDMI). This
@@ -18,6 +19,7 @@
 #include "qemu/module.h"
 #include "qemu/timer.h"
 #include "qapi/error.h"
+#include "hw/arm/bcm2838.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev.h"
 #include "hw/display/bcm2835_fb.h"
@@ -29,18 +31,25 @@
 #include "ui/surface.h"
 #include "qom/object.h"
 
-#define HVS_BASE            0x3f400000
-#define HVS_SIZE            0x6000
-#define PV2_BASE            0x3f807000
+/* Raspberry Pi 3: VideoCore 4 */
+#define VC4_HVS_BASE        0x3f400000
+#define VC4_PV2_BASE        0x3f807000
+#define VC4_PV2_IRQ         42          /* GPU interrupt */
+#define VC4_LIST_MEM        0x2000
+
+/* Raspberry Pi 4: VideoCore 6 */
+#define VC6_HVS_BASE        0xfe400000
+#define VC6_PV2_BASE        0xfe20a000
+#define VC6_PV2_IRQ         101         /* SPI of the GIC */
+#define VC6_LIST_MEM        0x4000
+
 #define PV2_SIZE            0x1000
-#define PV2_IRQ             42
 
 #define HVS_DISPLIST1       0x24
 #define HVS_DISPSTAT0       0x48
 #define HVS_DISPSTAT1       0x58
 #define HVS_DISPSTAT2       0x68
-#define HVS_LIST_MEM        0x2000
-#define LIST_WORDS          ((HVS_SIZE - HVS_LIST_MEM) / 4)
+#define LIST_WORDS          0x1000
 
 #define PV_INTEN            0x24
 #define PV_INTSTAT          0x28
@@ -48,7 +57,8 @@
 
 #define CTL_END             (1u << 31)
 #define CTL_VALID           (1u << 30)
-#define CTL_UNITY           (1u << 4)
+#define VC4_CTL_UNITY       (1u << 4)
+#define VC6_CTL_UNITY       (1u << 15)
 
 #define FORMAT_RGB555       2
 #define FORMAT_RGB565       4
@@ -78,9 +88,11 @@ struct PiStormHvsState {
     MemoryRegion hvs_mem, pv_mem;
     BCM2835FBState *fb;         /* the display, shared with the firmware */
     bool active;                /* the guest has installed its own list */
+    bool vc6;
+    uint32_t list_mem;          /* offset of the list memory */
     qemu_irq irq;
 
-    uint32_t regs[HVS_LIST_MEM / 4];
+    uint32_t regs[VC6_LIST_MEM / 4];
     uint32_t list[LIST_WORDS];
 
     QEMUTimer frame_timer;
@@ -112,8 +124,8 @@ static uint64_t hvs_read(void *opaque, hwaddr offset, unsigned size)
 {
     PiStormHvsState *s = opaque;
 
-    if (offset >= HVS_LIST_MEM) {
-        return s->list[(offset - HVS_LIST_MEM) / 4];
+    if (offset >= s->list_mem) {
+        return s->list[(offset - s->list_mem) / 4];
     }
     switch (offset) {
     case HVS_DISPSTAT0:
@@ -130,8 +142,8 @@ static void hvs_write(void *opaque, hwaddr offset, uint64_t value,
 {
     PiStormHvsState *s = opaque;
 
-    if (offset >= HVS_LIST_MEM) {
-        s->list[(offset - HVS_LIST_MEM) / 4] = value;
+    if (offset >= s->list_mem) {
+        s->list[(offset - s->list_mem) / 4] = value;
     } else {
         s->regs[offset / 4] = value;
     }
@@ -242,6 +254,8 @@ static int parse_list(PiStormHvsState *s, Plane *planes)
     for (int i = 0; i < MAX_PLANES; i++) {
         uint32_t ctl = list_word(s, pos), w = pos + 1;
         uint32_t pos0, pos1, pos2;
+        bool unity = ctl & (s->vc6 ? VC6_CTL_UNITY : VC4_CTL_UNITY);
+        int size_bits = s->vc6 ? 14 : 12;
         Plane *p = &planes[n];
 
         if ((ctl & CTL_END) || !extract32(ctl, 24, 6)) {
@@ -253,22 +267,28 @@ static int parse_list(PiStormHvsState *s, Plane *planes)
         }
 
         memset(p, 0, sizeof(*p));
-        p->format = extract32(ctl, 0, 4);
+        p->format = extract32(ctl, 0, s->vc6 ? 5 : 4);
         p->order = extract32(ctl, 13, 2);
+        if (s->vc6 && p->format == FORMAT_RGBA8888 && p->order >= 2) {
+            p->order ^= 1;                      /* these two are swapped */
+        }
         pos0 = list_word(s, w++);
-        pos1 = ctl & CTL_UNITY ? 0 : list_word(s, w++);
+        if (s->vc6) {
+            w++;                                /* alpha */
+        }
+        pos1 = unity ? 0 : list_word(s, w++);
         pos2 = list_word(s, w++);
         w++;                                    /* context */
         p->addr = list_word(s, w++) & 0x3fffffff;
         w++;                                    /* context */
         p->pitch = extract32(list_word(s, w++), 0, 16);
 
-        p->x = extract32(pos0, 0, 12);
-        p->y = extract32(pos0, 12, 12);
-        p->src_w = extract32(pos2, 0, 12);
-        p->src_h = extract32(pos2, 16, 12);
-        p->w = ctl & CTL_UNITY ? p->src_w : extract32(pos1, 0, 12);
-        p->h = ctl & CTL_UNITY ? p->src_h : extract32(pos1, 16, 12);
+        p->x = extract32(pos0, 0, size_bits);
+        p->y = extract32(pos0, s->vc6 ? 16 : 12, 12);
+        p->src_w = extract32(pos2, 0, size_bits);
+        p->src_h = extract32(pos2, 16, size_bits);
+        p->w = unity ? p->src_w : extract32(pos1, 0, size_bits);
+        p->h = unity ? p->src_h : extract32(pos1, 16, size_bits);
 
         if (p->format == FORMAT_PALETTE) {
             uint32_t colors = extract32(list_word(s, w), 2, 12);
@@ -521,23 +541,36 @@ static void hvs_realize(DeviceState *dev, Error **errp)
 {
     PiStormHvsState *s = PISTORM_HVS(dev);
     Object *ic = object_resolve_path_type("", TYPE_BCM2835_IC, NULL);
+    Object *soc4 = object_resolve_path_type("", TYPE_BCM2838, NULL);
     Object *fb = object_resolve_path_type("", TYPE_BCM2835_FB, NULL);
 
-    if (!ic || !fb) {
-        error_setg(errp, "pistorm-hvs needs the raspi3b machine");
+    if (!fb || (!ic && !soc4)) {
+        error_setg(errp, "pistorm-hvs needs the raspi3b or raspi4b machine");
         return;
     }
     s->fb = BCM2835_FB(fb);
-    s->irq = qdev_get_gpio_in_named(DEVICE(ic), BCM2835_IC_GPU_IRQ, PV2_IRQ);
+    s->vc6 = soc4;
+    if (s->vc6) {
+        s->list_mem = VC6_LIST_MEM;
+        /* The SoC hands the inputs of the GIC on to the peripherals */
+        s->irq = qdev_get_gpio_in(DEVICE(&BCM2838(soc4)->peripherals),
+                                  VC6_PV2_IRQ);
+    } else {
+        s->list_mem = VC4_LIST_MEM;
+        s->irq = qdev_get_gpio_in_named(DEVICE(ic), BCM2835_IC_GPU_IRQ,
+                                        VC4_PV2_IRQ);
+    }
     timer_init_ns(&s->frame_timer, QEMU_CLOCK_VIRTUAL, frame_end, s);
 
     memory_region_init_io(&s->hvs_mem, OBJECT(s), &hvs_ops, s, "hvs",
-                          HVS_SIZE);
+                          s->list_mem + LIST_WORDS * 4);
     memory_region_init_io(&s->pv_mem, OBJECT(s), &pv_ops, s, "pixelvalve2",
                           PV2_SIZE);
-    memory_region_add_subregion_overlap(get_system_memory(), HVS_BASE,
+    memory_region_add_subregion_overlap(get_system_memory(),
+                                        s->vc6 ? VC6_HVS_BASE : VC4_HVS_BASE,
                                         &s->hvs_mem, 1);
-    memory_region_add_subregion_overlap(get_system_memory(), PV2_BASE,
+    memory_region_add_subregion_overlap(get_system_memory(),
+                                        s->vc6 ? VC6_PV2_BASE : VC4_PV2_BASE,
                                         &s->pv_mem, 1);
 
     s->fb->scaler_update = hvs_update;

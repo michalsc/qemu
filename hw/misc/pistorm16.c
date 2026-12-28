@@ -1,5 +1,5 @@
 /*
- * PiStorm16 on the GPIO header of an emulated Raspberry Pi 3
+ * PiStorm16 on the GPIO header of an emulated Raspberry Pi 3 or 4
  *
  * Models the register interface the FPGA offers to the Pi. Bus cycles finish
  * at once, so the TXN line never signals a transfer in progress.
@@ -19,6 +19,7 @@
 #include "hw/core/qdev-properties.h"
 #include "hw/core/qdev-properties-system.h"
 #include "hw/gpio/bcm2835_gpio.h"
+#include "hw/gpio/bcm2838_gpio.h"
 #include "hw/misc/pistorm_amiga.h"
 #include "hw/misc/pistorm_hvs.h"
 #include "hw/core/cpu.h"
@@ -263,13 +264,19 @@ static void pistorm16_realize(DeviceState *dev, Error **errp)
     CPUState *cs;
     PiStorm16State *s = PISTORM16(dev);
     Object *gpio = object_resolve_path_type("", TYPE_BCM2835_GPIO, NULL);
+    Object *gpio4 = object_resolve_path_type("", TYPE_BCM2838_GPIO, NULL);
+    BCM2835GpioPort *port;
 
-    if (!gpio) {
-        error_setg(errp, "pistorm16 needs a machine with one BCM2835 GPIO "
-                   "controller, such as raspi3b");
+    if (gpio) {
+        port = &BCM2835_GPIO(gpio)->port;
+    } else if (gpio4) {
+        port = &BCM2838_GPIO(gpio4)->port;
+    } else {
+        error_setg(errp, "pistorm16 needs a machine with one Raspberry Pi "
+                   "GPIO controller, such as raspi3b or raspi4b");
         return;
     }
-    if (BCM2835_GPIO(gpio)->port_ops) {
+    if (port->ops) {
         error_setg(errp, "the GPIO header is already in use");
         return;
     }
@@ -287,7 +294,6 @@ static void pistorm16_realize(DeviceState *dev, Error **errp)
     amiga_display_init(&s->bus, dev);
     amiga_input_init(&s->bus, dev);
 
-    /* After the Amiga display, so that it is the third console */
     if (!qdev_realize_and_unref(qdev_new(TYPE_PISTORM_HVS), NULL, errp)) {
         return;
     }
@@ -301,7 +307,11 @@ static void pistorm16_realize(DeviceState *dev, Error **errp)
                                  WFE_MIN_NS, &error_abort);
     }
 
-    bcm2835_gpio_attach_port(BCM2835_GPIO(gpio), &pistorm16_port_ops, s);
+    if (gpio) {
+        bcm2835_gpio_attach_port(BCM2835_GPIO(gpio), &pistorm16_port_ops, s);
+    } else {
+        bcm2838_gpio_attach_port(BCM2838_GPIO(gpio4), &pistorm16_port_ops, s);
+    }
     qemu_register_reset(pistorm16_reset, s);
 }
 

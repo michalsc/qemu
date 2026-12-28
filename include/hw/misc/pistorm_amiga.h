@@ -64,6 +64,7 @@ typedef struct AmigaBus {
     CharFrontend serial;    /* Paula UART */
     QEMUTimer vblank;
     int64_t vblank_next;
+    int64_t beam_start;     /* when the beam was at the top */
 
     AmigaCia cia[2];
     uint16_t regs[256];     /* last value written */
