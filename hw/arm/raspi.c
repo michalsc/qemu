@@ -246,7 +246,8 @@ void raspi_base_machine_init(MachineState *machine,
                              BCM283XBaseState *soc)
 {
     RaspiBaseMachineClass *mc = RASPI_BASE_MACHINE_GET_CLASS(machine);
-    uint32_t board_rev = mc->board_rev;
+    uint32_t board_rev = RASPI_BASE_MACHINE(machine)->board_rev ?:
+                         mc->board_rev;
     uint64_t ram_size = board_ram_size(board_rev);
     uint32_t vcram_base, vcram_size;
     size_t boot_ram_size;
@@ -263,8 +264,25 @@ void raspi_base_machine_init(MachineState *machine,
     }
 
     /* FIXME: Remove when we have custom CPU address space support */
-    memory_region_add_subregion_overlap(get_system_memory(), 0,
-                                        machine->ram, 0);
+    if (ram_size <= BCM2838_PERI_LOW_BASE) {
+        memory_region_add_subregion_overlap(get_system_memory(), 0,
+                                            machine->ram, 0);
+    } else {
+        /* The peripherals hide the RAM up to 4 GiB, also where none answers */
+        MemoryRegion *low = g_new(MemoryRegion, 1);
+
+        memory_region_init_alias(low, OBJECT(machine), "ram-low", machine->ram,
+                                 0, BCM2838_PERI_LOW_BASE);
+        memory_region_add_subregion(get_system_memory(), 0, low);
+        if (ram_size > 4 * GiB) {
+            MemoryRegion *high = g_new(MemoryRegion, 1);
+
+            memory_region_init_alias(high, OBJECT(machine), "ram-high",
+                                     machine->ram, 4 * GiB,
+                                     ram_size - 4 * GiB);
+            memory_region_add_subregion(get_system_memory(), 4 * GiB, high);
+        }
+    }
 
     /* Setup the SOC */
     object_property_add_const_link(OBJECT(soc), "ram", OBJECT(machine->ram));

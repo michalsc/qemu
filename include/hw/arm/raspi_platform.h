@@ -43,6 +43,7 @@ struct RaspiBaseMachineState {
     MachineState parent_obj;
     /*< public >*/
     struct arm_boot_info binfo;
+    uint32_t board_rev;     /* if not that of the class */
 };
 
 struct RaspiBaseMachineClass {

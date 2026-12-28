@@ -13,7 +13,7 @@ QEMU provides models of the following Raspberry Pi boards:
 ``raspi3b``
   Cortex-A53 (4 cores), 1 GiB of RAM
 ``raspi4b``
-  Cortex-A72 (4 cores), 2 GiB of RAM
+  Cortex-A72 (4 cores), 2 GiB of RAM; ``-m`` also takes 1G, 4G or 8G
 
 Implemented devices
 -------------------
