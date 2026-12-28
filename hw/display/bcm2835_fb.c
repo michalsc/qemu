@@ -263,6 +263,9 @@ void bcm2835_fb_reconfigure(BCM2835FBState *s, BCM2835FBConfig *newconfig)
 
     s->config = *newconfig;
 
+    if (s->scaler_release) {
+        s->scaler_release(s->scaler_opaque);
+    }
     s->invalidate = true;
     qemu_console_resize(s->con, s->config.xres, s->config.yres);
     s->lock = false;

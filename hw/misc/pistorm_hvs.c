@@ -525,6 +525,14 @@ static bool hvs_update(void *opaque)
     return true;
 }
 
+/* The firmware shows its framebuffer again, with a list of its own */
+static void hvs_release(void *opaque)
+{
+    PiStormHvsState *s = opaque;
+
+    s->regs[HVS_DISPLIST1 / 4] = 0;
+}
+
 static void hvs_reset(void *opaque)
 {
     PiStormHvsState *s = opaque;
@@ -574,6 +582,7 @@ static void hvs_realize(DeviceState *dev, Error **errp)
                                         &s->pv_mem, 1);
 
     s->fb->scaler_update = hvs_update;
+    s->fb->scaler_release = hvs_release;
     s->fb->scaler_opaque = s;
     qemu_register_reset(hvs_reset, s);
 }
