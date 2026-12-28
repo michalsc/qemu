@@ -1,8 +1,6 @@
 /*
  * Minimal Amiga bus behind a PiStorm: ROM, chip RAM, registers, interrupts
  *
- * There is no audio.
- *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
@@ -36,7 +34,6 @@
 #define DENISEID        0x07c
 #define DIWSTRT         0x08e
 #define DIWSTOP         0x090
-#define DMACON          0x096
 #define INTENA          0x09a
 #define INTREQ          0x09c
 #define ADKCON          0x09e
@@ -194,8 +191,12 @@ static uint16_t custom_read(AmigaBus *a, uint32_t reg)
 void amiga_custom_write(AmigaBus *a, uint32_t reg, uint16_t data)
 {
     uint16_t old = a->regs[reg / 2];
+    bool audio = amiga_audio_affects(reg);
     uint8_t ch;
 
+    if (audio) {
+        amiga_audio_before_write(a);
+    }
     a->regs[reg / 2] = data;
     switch (reg) {
     case DSKLEN:
@@ -219,6 +220,7 @@ void amiga_custom_write(AmigaBus *a, uint32_t reg, uint16_t data)
     case INTREQ:
         setclr(&a->intreq, data);
         cia_irq(a);
+        amiga_audio_intreq_changed(a);
         qemu_chr_fe_accept_input(&a->serial);
         break;
     case DIWSTRT:
@@ -241,6 +243,9 @@ void amiga_custom_write(AmigaBus *a, uint32_t reg, uint16_t data)
         start_blit(a, data & 0x7ff ?: 2048,
                    a->regs[BLTSIZV / 2] & 0x7fff ?: 32768);
         break;
+    }
+    if (audio) {
+        amiga_audio_after_write(a, reg);
     }
 }
 
@@ -354,6 +359,7 @@ void amiga_bus_reset(AmigaBus *a)
     a->diwhigh_valid = false;
     a->long_field = true;
     amiga_floppy_reset(a);
+    amiga_audio_reset(a);
     a->adkcon = 0;
     amiga_input_reset(a);
     a->intena = 0;

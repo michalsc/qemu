@@ -8,6 +8,7 @@
 #define HW_MISC_PISTORM_AMIGA_H
 
 #include "chardev/char-fe.h"
+#include "qemu/audio.h"
 #include "qemu/units.h"
 #include "qemu/timer.h"
 #include "ui/console.h"
@@ -31,6 +32,7 @@
 #define BLTCDAT         0x070
 #define BLTBDAT         0x072
 #define BLTADAT         0x074
+#define DMACON          0x096
 
 typedef struct AmigaCiaTimer {
     QEMUTimer timer;
@@ -54,6 +56,36 @@ typedef struct AmigaCia {
     void (*handshake)(void *opaque);    /* SP was driven and released */
     void *opaque;
 } AmigaCia;
+
+#define AMIGA_AUDIO_FIFO 8192   /* frames, 170 ms */
+
+typedef struct AmigaAudioChan {
+    bool active;            /* next is valid */
+    bool playing;           /* data is valid */
+    bool dma;
+    bool low_byte;          /* the second byte of data is being played */
+    uint16_t data;
+    uint32_t ptr, words;    /* rest of the block */
+    int64_t next;           /* when the current byte ends */
+} AmigaAudioChan;
+
+/* Times are in colour clocks since base_ns */
+typedef struct AmigaAudio {
+    AudioBackend *be;
+    SWVoiceOut *voice;      /* NULL without sound output */
+    QEMUTimer timer;
+    bool running;
+    int64_t base_ns, time;
+    AmigaAudioChan chan[4];
+
+    int64_t frames, frame_start, frame_end; /* the current output sample */
+    int64_t sum[2];
+    int64_t idle_frames;
+
+    int16_t fifo[AMIGA_AUDIO_FIFO][2];
+    int fifo_first, fifo_count;
+    bool draining;
+} AmigaAudio;
 
 typedef struct AmigaBus {
     uint8_t *chip;          /* big endian, as seen by the 68k */
@@ -96,6 +128,8 @@ typedef struct AmigaBus {
     uint8_t drive_prb;
     int cylinder, head;
     bool motor, disk_changed;
+
+    AmigaAudio audio;
 } AmigaBus;
 
 bool amiga_bus_init(AmigaBus *a, const char *rom, const char *ext_rom,
@@ -135,6 +169,13 @@ bool amiga_floppy_init(AmigaBus *a, Error **errp);
 void amiga_floppy_reset(AmigaBus *a);
 uint8_t amiga_floppy_control(AmigaBus *a, uint8_t prb);
 void amiga_floppy_dsklen(AmigaBus *a, uint16_t old, uint16_t len);
+
+void amiga_audio_init(AmigaBus *a);
+void amiga_audio_reset(AmigaBus *a);
+bool amiga_audio_affects(uint32_t reg);
+void amiga_audio_before_write(AmigaBus *a);
+void amiga_audio_after_write(AmigaBus *a, uint32_t reg);
+void amiga_audio_intreq_changed(AmigaBus *a);
 
 void amiga_display_init(AmigaBus *a, DeviceState *dev);
 void amiga_display_field(AmigaBus *a);

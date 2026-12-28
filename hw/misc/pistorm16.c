@@ -291,6 +291,7 @@ static void pistorm16_realize(DeviceState *dev, Error **errp)
     if (!amiga_floppy_init(&s->bus, errp)) {
         return;
     }
+    amiga_audio_init(&s->bus);
     amiga_display_init(&s->bus, dev);
     amiga_input_init(&s->bus, dev);
 
@@ -319,6 +320,7 @@ static const Property pistorm16_props[] = {
     DEFINE_PROP_STRING("rom", PiStorm16State, rom),
     DEFINE_PROP_STRING("ext-rom", PiStorm16State, ext_rom),
     DEFINE_PROP_UINT32("chip-size", PiStorm16State, chip_size, 2 * MiB),
+    DEFINE_AUDIO_PROPERTIES(PiStorm16State, bus.audio.be),
     DEFINE_PROP_DRIVE("floppy", PiStorm16State, bus.floppy),
     DEFINE_PROP_CHR("log", PiStorm16State, log),
     DEFINE_PROP_CHR("serial", PiStorm16State, bus.serial),

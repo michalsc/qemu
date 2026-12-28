@@ -95,6 +95,7 @@ system_ss.add(when: 'CONFIG_RASPI', if_true: files(
   'bcm2835_property.c',
   'pistorm16.c',
   'pistorm_amiga.c',
+  'pistorm_audio.c',
   'pistorm_blitter.c',
   'pistorm_cia.c',
   'pistorm_display.c',
