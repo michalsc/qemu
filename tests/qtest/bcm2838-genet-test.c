@@ -14,6 +14,18 @@
 
 #define GENET_BASE          0xfd580000
 
+#define RBUF_CTRL           0x0300
+#define RBUF_ALIGN_2B       BIT(1)
+
+#define UMAC_MDIO_CMD       0x0e14
+#define MDIO_WRITE          BIT(26)
+#define MDIO_READ           BIT(27)
+#define MDIO_START_BUSY     BIT(29)
+#define PHY_ID              1
+#define PHY_BMCR            0
+#define BMCR_RESET          0x8000
+#define BMCR_DEFAULT        0x1140
+
 #define RDMA_DESC(i)        (0x2000 + (i) * 12)
 #define RDMA_RING(r)        (0x2c00 + (r) * 0x40)
 #define RING_WRITE_PTR      0x00
@@ -38,7 +50,7 @@
 #define DESCS_PER_RING      4
 #define BUF_SIZE            2048
 #define BUF_BASE            0x100000
-#define STATUS_LEN          64      /* receive status block, then 2 bytes */
+#define STATUS_LEN          64      /* receive status block */
 #define FRAME_LEN           60
 
 static void genet_writel(QTestState *qts, uint32_t off, uint32_t val)
@@ -72,6 +84,7 @@ static QTestState *genet_rx_init(int *fd)
     genet_writel(qts, RDMA_RING(r) + RING_END_ADDR, (DESCS_PER_RING - 1) * 3);
     genet_writel(qts, RDMA_RING(r) + RING_WRITE_PTR, 0);
     genet_writel(qts, RDMA_RING(r) + RING_BUF_SIZE, BUF_SIZE);
+    genet_writel(qts, RBUF_CTRL, RBUF_ALIGN_2B);
     genet_writel(qts, RDMA_RING_CFG, BIT(r));
     genet_writel(qts, RDMA_CTRL, 1 | BIT(1 + r));
     return qts;
@@ -94,7 +107,7 @@ static void send_frame(int fd, uint16_t ethertype, uint8_t byte14)
     g_assert_cmpint(send(fd, pkt, sizeof(pkt), 0), ==, sizeof(pkt));
 }
 
-/* The byte at 14 of the frame that descriptor I holds */
+/* The byte at 14 of the frame that descriptor I holds, after a 2-byte pad */
 static uint8_t rx_byte14(QTestState *qts, unsigned i)
 {
     return qtest_readb(qts, BUF_BASE + i * BUF_SIZE + STATUS_LEN + 2 + 14);
@@ -138,6 +151,27 @@ static void test_rx_ring_full(void)
         g_assert_cmpuint(rx_byte14(qts, i % DESCS_PER_RING), ==,
                          i < 2 ? i + DESCS_PER_RING : i);
     }
+
+    qtest_quit(qts);
+    close(fd);
+}
+
+/* The 2 bytes before a frame are there only if the guest asks for them */
+static void test_rx_align(void)
+{
+    int fd;
+    QTestState *qts = genet_rx_init(&fd);
+
+    send_frame(fd, 0x0800, 0x5a);
+    g_assert(wait_prod_index(qts, DEFAULT_RING, 1, 5000));
+    g_assert_cmphex(qtest_readb(qts, BUF_BASE + STATUS_LEN + 2 + 14), ==,
+                    0x5a);
+
+    genet_writel(qts, RBUF_CTRL, 0);
+    send_frame(fd, 0x0800, 0xa5);
+    g_assert(wait_prod_index(qts, DEFAULT_RING, 2, 5000));
+    g_assert_cmphex(qtest_readb(qts, BUF_BASE + BUF_SIZE + STATUS_LEN + 14),
+                    ==, 0xa5);
 
     qtest_quit(qts);
     close(fd);
@@ -195,10 +229,31 @@ static void test_tx_index_wrap(void)
     close(sv[0]);
 }
 
+static uint16_t phy_access(QTestState *qts, uint32_t op, unsigned reg,
+                           uint16_t val)
+{
+    genet_writel(qts, UMAC_MDIO_CMD,
+                 MDIO_START_BUSY | op | PHY_ID << 21 | reg << 16 | val);
+    return genet_readl(qts, UMAC_MDIO_CMD) & 0xffff;
+}
+
+/* A guest waits for the PHY to clear the reset bit */
+static void test_phy_reset(void)
+{
+    QTestState *qts = qtest_init("-M raspi4b");
+
+    phy_access(qts, MDIO_WRITE, PHY_BMCR, BMCR_RESET);
+    g_assert_cmphex(phy_access(qts, MDIO_READ, PHY_BMCR, 0), ==, BMCR_DEFAULT);
+
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("/bcm2838-genet/rx-ring-full", test_rx_ring_full);
+    qtest_add_func("/bcm2838-genet/rx-align", test_rx_align);
     qtest_add_func("/bcm2838-genet/tx-index-wrap", test_tx_index_wrap);
+    qtest_add_func("/bcm2838-genet/phy-reset", test_phy_reset);
     return g_test_run();
 }
