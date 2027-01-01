@@ -14,6 +14,15 @@
 
 #define GENET_BASE          0xfd580000
 
+#define UMAC_MDIO_CMD       0x0e14
+#define MDIO_WRITE          BIT(26)
+#define MDIO_READ           BIT(27)
+#define MDIO_START_BUSY     BIT(29)
+#define PHY_ID              1
+#define PHY_BMCR            0
+#define BMCR_RESET          0x8000
+#define BMCR_DEFAULT        0x1140
+
 #define RDMA_DESC(i)        (0x2000 + (i) * 12)
 #define RDMA_RING(r)        (0x2c00 + (r) * 0x40)
 #define RING_WRITE_PTR      0x00
@@ -195,10 +204,30 @@ static void test_tx_index_wrap(void)
     close(sv[0]);
 }
 
+static uint16_t phy_access(QTestState *qts, uint32_t op, unsigned reg,
+                           uint16_t val)
+{
+    genet_writel(qts, UMAC_MDIO_CMD,
+                 MDIO_START_BUSY | op | PHY_ID << 21 | reg << 16 | val);
+    return genet_readl(qts, UMAC_MDIO_CMD) & 0xffff;
+}
+
+/* A guest waits for the PHY to clear the reset bit */
+static void test_phy_reset(void)
+{
+    QTestState *qts = qtest_init("-M raspi4b");
+
+    phy_access(qts, MDIO_WRITE, PHY_BMCR, BMCR_RESET);
+    g_assert_cmphex(phy_access(qts, MDIO_READ, PHY_BMCR, 0), ==, BMCR_DEFAULT);
+
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("/bcm2838-genet/rx-ring-full", test_rx_ring_full);
     qtest_add_func("/bcm2838-genet/tx-index-wrap", test_tx_index_wrap);
+    qtest_add_func("/bcm2838-genet/phy-reset", test_phy_reset);
     return g_test_run();
 }

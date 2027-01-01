@@ -23,6 +23,9 @@
 
 static void bcm2838_genet_phy_update_link(BCM2838GenetState *s);
 
+/* Autonegotiation on, full duplex, 1000 Mb/s */
+#define BCM2838_GENET_PHY_BMCR_DEFAULT 0x1140
+
 /* GENET layouts */
 REG32(GENET_SYS_REV_CTRL,              0)
 FIELD(GENET_SYS_REV_CTRL, GPHY_REV,    0, 16)
@@ -397,6 +400,11 @@ static uint64_t bcm2838_genet_mdio_cmd(BCM2838GenetState *s, uint64_t cmd)
                 bcm2838_genet_phy_exp_shadow_write(s, phy_reg_data);
             } else {
                 if (phy_reg_id == BCM2838_GENET_PHY_BMCR) {
+                    /* The reset completes at once and its bit clears itself */
+                    if (FIELD_EX16(phy_reg_data, GENET_PHY_BMCR, RESET)) {
+                        phy_reg_data = BCM2838_GENET_PHY_BMCR_DEFAULT;
+                        anrestart = 1;
+                    }
                     /* Initiate auto-negotiation once it has been restarted */
                     if (anrestart == 1) {
                         phy_reg_data = FIELD_DP16(phy_reg_data,
@@ -1140,7 +1148,7 @@ static void bcm2838_genet_phy_reset(BCM2838GenetState *s)
     memset(&s->phy_aux_ctl_shd_regs, 0x00, sizeof(s->phy_aux_ctl_shd_regs));
 
     /* All values below were taken from real HW trace and logs */
-    s->phy_regs.bmcr = 0x1140;
+    s->phy_regs.bmcr = BCM2838_GENET_PHY_BMCR_DEFAULT;
     s->phy_regs.bmsr = 0x7949;
     s->phy_regs.sid1 = 0x600D;
     s->phy_regs.sid2 = 0x84A2;
