@@ -102,6 +102,9 @@ FIELD(GENET_UMAC_MAC_1, ADDR_5,     0,  8)
 FIELD(GENET_UMAC_MAC_1, ADDR_4,     8,  8)
 FIELD(GENET_UMAC_MAC_1, RSVD_16_31, 16, 8)
 
+REG32(GENET_RBUF_CTRL,                 0)
+FIELD(GENET_RBUF_CTRL, ALIGN_2B,       1, 1)
+
 REG32(GENET_UMAC_MDIO_CMD,             0)
 FIELD(GENET_UMAC_MDIO_CMD, REG_DATA,   0, 16)
 FIELD(GENET_UMAC_MDIO_CMD, REG_ID,     16, 5)
@@ -906,7 +909,9 @@ static ssize_t bcm2838_genet_rdma(BCM2838GenetState *s, uint32_t ring_idx,
         hwaddr dma_buf_addr =
             bcm2838_genet_make_u64(desc->address_hi, desc->address_lo);
         MemTxResult mem_tx_result = MEMTX_OK;
-        const size_t frame_off = sizeof(BCM2838GenetXmitStatus) + 2;
+        const size_t pad = FIELD_EX32(s->regs.rbuf.ctrl,
+                                      GENET_RBUF_CTRL, ALIGN_2B) ? 2 : 0;
+        const size_t frame_off = sizeof(BCM2838GenetXmitStatus) + pad;
         uint8_t *frame_buf = dma_buf + frame_off;
 
         bool crc_fwd = FIELD_EX32(s->regs.umac.cmd, GENET_UMAC_CMD, CRC_FWD);
@@ -915,7 +920,7 @@ static ssize_t bcm2838_genet_rdma(BCM2838GenetState *s, uint32_t ring_idx,
         uint32_t prod_index;
 
         /*
-         * The buffer holds the status block, the 2 byte pad, the payload
+         * The buffer holds the status block, the optional pad, the payload
          * and (with CRC forwarding) the CRC. buf_size is at most
          * MAX_FRAME_SIZE, so the BUFLENGTH computed below always fits
          * its 12 bit field.
