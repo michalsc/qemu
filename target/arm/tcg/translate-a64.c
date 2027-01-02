@@ -3542,9 +3542,13 @@ static void gen_store_exclusive(DisasContext *s, int rd, int rt, int rt2,
      * happened when the store by the other CPU occurred; because we
      * don't model the local or global monitors we do it here, which is
      * late but good enough for the usual "lock loop with a WFE" idiom.
+     *
+     * A successful one clears the monitor too. The event matters when
+     * another location was being monitored before: a WFE which follows
+     * would sleep with no monitor left to end it.
      */
-    gen_event_reg();
     gen_set_label(done_label);
+    gen_event_reg();
     tcg_gen_movi_i64(cpu_exclusive_addr, -1);
 }
 
